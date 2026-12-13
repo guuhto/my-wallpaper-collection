@@ -1,94 +1,166 @@
 #!/usr/bin/env bash
-# Gera o README.md a partir das pastas do repositório.
-# Rode sempre que adicionar wallpapers:  bash scripts/update-readme.sh
+#
+# update-readme.sh — regenerate README.md for my-wallpaper-collection.
+#
+# Layout it expects
+#   static-wallpapers/<theme>/*.jpg|png|...   -> shown as a thumbnail grid
+#   live-wallpapers/<theme>/*.mp4             -> shown as a table (GitHub can't
+#                                                embed videos in a README)
+#   Any new <theme> folder shows up automatically.
+#
+# When it runs
+#   Automatically: .github/workflows/update-readme.yml runs it on every push to
+#   main and commits the new README, so you never have to remember.
+#   Manually (to preview before pushing):
+#     bash scripts/update-readme.sh      # from anywhere inside the repo
+#
+# File naming the script relies on
+#   Static: Character_Description_Wallpaper.png  -> caption "Character Description"
+#   Live:   Character_Description_1920x1080.mp4  -> resolution read from the name
+
 set -u
-cd "$(git rev-parse --show-toplevel)" || exit 1
 shopt -s nullglob nocaseglob
 
-COLS=3
-titulo() { # anime -> Anime, asa-mitaka -> Asa Mitaka
-  echo "$1" | tr '-' ' ' | awk '{for(i=1;i<=NF;i++) $i=toupper(substr($i,1,1)) substr($i,2)}1'
-}
-nome() { # Arquivo_Assim_1920x1080.mp4 -> Arquivo Assim
-  local b="${1%.*}"; b="${b%_Wallpaper}"; b=$(echo "$b" | sed -E 's/_[0-9]{3,4}x[0-9]{3,4}$//')
-  echo "${b//_/ }"
-}
-url() { echo "${1// /%20}"; }
+# Always work from the repository root.
+cd "$(git rev-parse --show-toplevel)" || exit 1
 
-static_total=0; live_total=0
-for f in static-wallpapers/*/*.{jpg,jpeg,png,webp}; do static_total=$((static_total+1)); done
-for f in live-wallpapers/*/*.mp4; do live_total=$((live_total+1)); done
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
+COLS=3               # thumbnails per row
+THUMB_WIDTH=260      # wallpapers are wide, so fix the width instead of height
+STATIC_EXTS=(jpg jpeg png webp)
 
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+# title_case NAME   "asa-mitaka" -> "Asa Mitaka"
+title_case() {
+  echo "$1" | tr '-' ' ' | awk '{for (i = 1; i <= NF; i++) $i = toupper(substr($i,1,1)) substr($i,2)} 1'
+}
+
+# display_name FILE
+#   Strip the extension, the "_Wallpaper" suffix and a trailing resolution,
+#   then turn underscores into spaces.
+#   "Reze_Flower_Beach_3840x2160.mp4" -> "Reze Flower Beach"
+display_name() {
+  local base="${1%.*}"
+  base="${base%_Wallpaper}"
+  base=$(echo "$base" | sed -E 's/_[0-9]{3,4}x[0-9]{3,4}$//')
+  echo "${base//_/ }"
+}
+
+# resolution FILE   "Reze_Flower_Beach_3840x2160.mp4" -> "3840x2160" (or "-")
+resolution() {
+  local res
+  res=$(echo "$1" | grep -oE '[0-9]{3,4}x[0-9]{3,4}' | tail -1)
+  echo "${res:--}"
+}
+
+# url_encode PATH   percent-encode characters that break Markdown links
+url_encode() {
+  printf '%s' "$1" | sed -e 's/%/%25/g' -e 's/ /%20/g' -e 's/"/%22/g' -e 's/#/%23/g'
+}
+
+# list_static DIR   static images in DIR, sorted case-insensitively
+list_static() {
+  local ext file
+  for ext in "${STATIC_EXTS[@]}"; do
+    for file in "$1"/*."$ext"; do echo "$file"; done
+  done | sort -f
+}
+
+# count_files PATTERN...   how many files the globs expand to
+count_files() { echo $#; }
+
+# ---------------------------------------------------------------------------
+# Totals (for the header)
+# ---------------------------------------------------------------------------
+static_total=0
+for theme in static-wallpapers/*/; do
+  static_total=$((static_total + $(list_static "${theme%/}" | wc -l)))
+done
+live_total=$(count_files live-wallpapers/*/*.mp4)
+
+# ---------------------------------------------------------------------------
+# Write README.md
+# ---------------------------------------------------------------------------
 {
-cat <<HDR
-# 🎨 My Wallpaper Collection
-
-A personal collection of desktop wallpapers — **$static_total static** and **$live_total live**.
-
-## 📂 Contents
-
-HDR
-for d in static-wallpapers/*/; do
-  c=$(ls "$d" | wc -l); k=$(basename "$d")
-  echo "- [🖼️ Static · $(titulo "$k")](#static-$k) ($c)"
-done
-for d in live-wallpapers/*/; do
-  c=$(ls "$d" | wc -l); k=$(basename "$d")
-  echo "- [🎞️ Live · $(titulo "$k")](#live-$k) ($c)"
-done
-echo
-
-echo "# 🖼️ Static Wallpapers"
-echo
-for d in static-wallpapers/*/; do
-  k=$(basename "$d")
-  echo "<a id=\"static-$k\"></a>"
-  echo "## $(titulo "$k")"
+  echo "# 🎨 My Wallpaper Collection"
   echo
-  echo "<table>"
-  i=0
-  for f in "$d"*.{jpg,jpeg,png,webp}; do
-    [ $((i % COLS)) -eq 0 ] && echo "<tr>"
-    p=$(url "$f")
-    echo "<td align=\"center\" width=\"33%\"><a href=\"$p\"><img src=\"$p\" width=\"260\"></a><br><sub>$(nome "$(basename "$f")")</sub></td>"
-    i=$((i+1))
-    [ $((i % COLS)) -eq 0 ] && echo "</tr>"
+  echo "A personal collection of desktop wallpapers — **$static_total static** and **$live_total live**."
+  echo
+
+  # Table of contents with a count per theme.
+  echo "## 📂 Contents"
+  echo
+  for theme in static-wallpapers/*/; do
+    key=$(basename "$theme")
+    echo "- [🖼️ Static · $(title_case "$key")](#static-$key) ($(list_static "${theme%/}" | wc -l))"
   done
-  [ $((i % COLS)) -ne 0 ] && echo "</tr>"
-  echo "</table>"
-  echo
-done
-
-echo "# 🎞️ Live Wallpapers"
-echo
-echo "Video files (MP4). Click to download/preview."
-echo
-for d in live-wallpapers/*/; do
-  k=$(basename "$d")
-  echo "<a id=\"live-$k\"></a>"
-  echo "## $(titulo "$k")"
-  echo
-  echo "| Wallpaper | Resolution | Size |"
-  echo "|---|---|---|"
-  for f in "$d"*.mp4; do
-    b=$(basename "$f")
-    res=$(echo "$b" | grep -oE '[0-9]{3,4}x[0-9]{3,4}' | tail -1); res=${res:--}
-    sz=$(du -m "$f" | cut -f1)
-    echo "| [$(nome "$b")]($(url "$f")) | $res | ${sz} MB |"
+  for theme in live-wallpapers/*/; do
+    key=$(basename "$theme")
+    echo "- [🎞️ Live · $(title_case "$key")](#live-$key) ($(count_files "$theme"*.mp4))"
   done
   echo
-done
 
-cat <<FTR
----
+  # Static: thumbnail grid per theme. Explicit <a id> anchors keep the
+  # table-of-contents links stable regardless of how GitHub slugs headings.
+  echo "# 🖼️ Static Wallpapers"
+  echo
+  for theme in static-wallpapers/*/; do
+    key=$(basename "$theme")
+    echo "<a id=\"static-$key\"></a>"
+    echo "## $(title_case "$key")"
+    echo
+    echo "<table>"
+    i=0
+    while IFS= read -r file; do
+      [ -z "$file" ] && continue
+      link=$(url_encode "$file")
+      [ $((i % COLS)) -eq 0 ] && echo "<tr>"
+      echo "<td align=\"center\" valign=\"top\" width=\"33%\">" \
+           "<a href=\"$link\"><img src=\"$link\" width=\"$THUMB_WIDTH\"></a>" \
+           "<br><sub>$(display_name "$(basename "$file")")</sub></td>"
+      i=$((i + 1))
+      [ $((i % COLS)) -eq 0 ] && echo "</tr>"
+    done < <(list_static "${theme%/}")
+    [ $((i % COLS)) -ne 0 ] && echo "</tr>"   # close an incomplete last row
+    echo "</table>"
+    echo
+  done
 
-## ✨ About
+  # Live: one table per theme with resolution and size.
+  echo "# 🎞️ Live Wallpapers"
+  echo
+  echo "MP4 videos — click a name to preview or download."
+  echo
+  for theme in live-wallpapers/*/; do
+    key=$(basename "$theme")
+    echo "<a id=\"live-$key\"></a>"
+    echo "## $(title_case "$key")"
+    echo
+    echo "| Wallpaper | Resolution | Size |"
+    echo "|---|---|---|"
+    for file in "$theme"*.mp4; do
+      name=$(basename "$file")
+      size_mb=$(du -m "$file" | cut -f1)
+      echo "| [$(display_name "$name")]($(url_encode "$file")) | $(resolution "$name") | ${size_mb} MB |"
+    done
+    echo
+  done
 
-Wallpapers I like and use on my desktop (KDE Plasma on NixOS).
-All rights belong to their original artists.
-
-<sub>README generated by \`scripts/update-readme.sh\`.</sub>
-FTR
+  echo "## 🔄 Updating"
+  echo
+  echo "Drop new files into the right theme folder and push. A GitHub Action runs"
+  echo "\`scripts/update-readme.sh\` on every push and commits the refreshed README."
+  echo "New theme folders are picked up automatically."
+  echo
+  echo "---"
+  echo
+  echo "<sub>Wallpapers I use on KDE Plasma (NixOS). All rights belong to their original artists."
+  echo "This README is generated by \`scripts/update-readme.sh\`.</sub>"
 } > README.md
 
-echo "README.md atualizado: $static_total estáticos, $live_total live."
+echo "Updated README.md: $static_total static, $live_total live."
