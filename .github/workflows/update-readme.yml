@@ -33,7 +33,7 @@ jobs:
           fetch-depth: 1       # history isn't needed, only the current files
 
       - name: Generate README
-        run: bash scripts/update-readme.sh
+        run: bash .github/scripts/update-readme.sh
 
       - name: Commit changes (if any)
         run: |
